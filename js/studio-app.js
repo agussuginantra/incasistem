@@ -1301,7 +1301,7 @@ function loadState() {
   const hasCorruptedDate = Array.isArray(appState.schedules) && appState.schedules.some(s => String(s.date).startsWith('+') || String(s.date).includes('46308'));
   const hasMissingNov9 = Array.isArray(appState.schedules) && !appState.schedules.some(s => s.id === 'sch-69' || parseDateToISO(s.date) === '2026-11-09');
   const hasMissingNov8 = Array.isArray(appState.schedules) && !appState.schedules.some(s => s.id === 'sch-66' || parseDateToISO(s.date) === '2026-11-08');
-  const isBloatedOrStale = Array.isArray(appState.schedules) && (appState.schedules.length === 135 || appState.schedules.length === 65 || hasCorruptedDate || hasMissingNov9 || hasMissingNov8);
+  const isBloatedOrStale = Array.isArray(appState.schedules) && (hasCorruptedDate || hasMissingNov9 || hasMissingNov8);
 
   if (isBloatedOrStale && defaults && Array.isArray(defaults.schedules) && defaults.schedules.length === 71) {
     console.warn('Auto-healing corrupted/stale schedules cache in browser localStorage.');

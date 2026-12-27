@@ -157,15 +157,19 @@
     // Universal Background Push
     pushRecord: async function(action, recordData) {
       if (!this.getUrl() || !this.isAutoSync() || !window.getAuthToken()) return;
+      const idKiriman = recordData && recordData.id;
+      nomorKirim++; sedangKirim++;
       try {
         const json = await this.api(action, recordData);
+        tandaiTertunda(idKiriman, json.status !== 'success');
         if (json.status !== 'success' && typeof showToast === 'function') {
           showToast('Belum tersimpan ke Google Sheets: ' + esc(json.message || ''), 'warning');
         }
         return json;
       } catch (e) {
+        tandaiTertunda(idKiriman, true);
         console.warn(`[Cloud DB Notice: ${action}] Data aman di lokal, sync tertunda:`, e);
-      }
+      } finally { sedangKirim--; }
     },
 
     // Convenience Handlers for Specific Entities
@@ -500,6 +504,84 @@
 
 
 
+  // ==========================================================================
+  // TARIK DATA TERBARU OTOMATIS (spreadsheet manual -> database -> website)
+  // ==========================================================================
+  const JEDA_TARIK = 5 * 60 * 1000;
+  const BATAS_DIAM = 30 * 60 * 1000; // tab yang ditinggal tidak memperpanjang sesi login
+  const KUNCI_TERTUNDA = 'INCA_KIRIMAN_TERTUNDA';
+  let nomorKirim = 0, sedangKirim = 0, sedangTarik = false, tarikTerakhir = 0, aktifTerakhir = Date.now();
+
+  function bacaTertunda() {
+    try { return JSON.parse(localStorage.getItem(KUNCI_TERTUNDA) || '[]'); } catch (e) { return []; }
+  }
+  // Catat kiriman yang gagal, supaya isian itu tidak hilang saat data terbaru ditarik
+  function tandaiTertunda(id, gagal) {
+    if (!id) return;
+    const sisa = bacaTertunda().filter(x => x !== String(id));
+    if (gagal) sisa.push(String(id));
+    try { localStorage.setItem(KUNCI_TERTUNDA, JSON.stringify(sisa)); } catch (e) {}
+  }
+
+  const TABEL_TARIK = ['members', 'packagePurchases', 'classAttendances', 'schedules', 'packages'];
+  const potongTanggal = v => /^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? String(v).slice(0, 10) : v;
+
+  // Pertahankan isian yang hanya ada di browser (alamat, tanggal lahir, tanda "Keuangan OK", kiriman tertunda)
+  function gabungkanDataLama(lama) {
+    ['members', 'packagePurchases', 'packages'].forEach(t => {
+      const peta = new Map((lama[t] || []).map(x => [String(x.id), x]));
+      appState[t] = (appState[t] || []).map(x => ({ ...(peta.get(String(x.id)) || {}), ...x }));
+    });
+    appState.members.forEach(m => { m.joinedDate = potongTanggal(m.joinedDate); });
+    appState.packagePurchases.forEach(p => {
+      p.date = potongTanggal(p.date); p.startDate = potongTanggal(p.startDate); p.expireDate = potongTanggal(p.expireDate);
+    });
+    const tertunda = new Set(bacaTertunda());
+    if (tertunda.size) {
+      TABEL_TARIK.forEach(t => (lama[t] || []).filter(x => tertunda.has(String(x.id))).forEach(x => {
+        const i = appState[t].findIndex(y => String(y.id) === String(x.id));
+        if (i >= 0) appState[t][i] = x; else appState[t].push(x);
+      }));
+    }
+    if (typeof window.ensureSchedulesFromAttendances === 'function') window.ensureSchedulesFromAttendances();
+  }
+
+  function terapkanTarif(rows) {
+    if (!Array.isArray(rows)) return;
+    const valid = rows.filter(r => r['ID Paket'] && String(r['Nama Paket Latihan'] || '').trim());
+    if (!valid.length) return;
+    const lama = new Map((appState.packages || []).map(p => [String(p.id), p]));
+    appState.packages = valid.map(r => ({
+      ...(lama.get(String(r['ID Paket'])) || {}),
+      id: r['ID Paket'], name: String(r['Nama Paket Latihan']).trim(), category: r['Kategori'] || 'reformer',
+      sessions: Number(r['Jumlah Sesi']) || 1, normalPrice: Number(r['Harga Normal (Rp)']) || 0,
+      promoPrice: Number(r['Harga Promo (Rp)']) || 0, validityDays: Number(r['Masa Aktif (Hari)']) || 30,
+      active: /^(ya|aktif)$/i.test(String(r['Status Aktif']).trim()), firstTimerOnly: /^ya$/i.test(String(r['Khusus First-Timer']).trim()),
+      benefits: r['Manfaat'] || '', description: r['Deskripsi'] || ''
+    }));
+  }
+
+  function sedangMengisi() {
+    const el = document.activeElement;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.getClientRects().length) return true;
+    return !!document.querySelector('dialog[open], [id$="Modal"].fixed:not(.hidden)');
+  }
+
+  window.tarikDataTerbaru = async function(paksa = false) {
+    if (sedangTarik || !window.currentAuthUser || !window.getAuthToken || !window.getAuthToken()) return;
+    if (!paksa && (document.hidden || sedangMengisi() || Date.now() - tarikTerakhir < JEDA_TARIK || Date.now() - aktifTerakhir > BATAS_DIAM)) return;
+    sedangTarik = true;
+    tarikTerakhir = Date.now();
+    try { await window.handlePullAllFromCloud(true, true, true); } finally { sedangTarik = false; }
+  };
+
+  ['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, () => { aktifTerakhir = Date.now(); }, { passive: true, capture: true }));
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => window.tarikDataTerbaru(), 3000);
+    setInterval(() => window.tarikDataTerbaru(), 60 * 1000); // jeda 5 menit dijaga di tarikDataTerbaru
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) window.tarikDataTerbaru(); });
+
   // Perangkat baru tidak lagi membawa data bawaan di file website, jadi isi dari server
   // setelah login. Perangkat yang sudah punya data lokal tidak ditimpa.
   window.autoPullIfLocalEmpty = function() {
@@ -507,6 +589,7 @@
     const journalEmpty = !(typeof state !== 'undefined' && Array.isArray(state.entries) && state.entries.length);
     const canFinance = window.currentAuthUser && (window.currentAuthUser.permissions || []).some(p => p.startsWith('finance_'));
     if (studioEmpty || (journalEmpty && canFinance)) return window.handlePullAllFromCloud(true, studioEmpty);
+    return window.tarikDataTerbaru(true);
   };
 
   function applyExtraTables(data) {
@@ -550,17 +633,27 @@
     }
   }
 
-  window.handlePullAllFromCloud = async function(auto = false, includeStudio = true) {
+  window.handlePullAllFromCloud = async function(auto = false, includeStudio = true, senyap = false) {
     if (auto !== true && !isAuthorizedSuperAdminWithAllMenus()) {
       alert('🚫 Akses Ditolak: Hanya Super Admin dengan seluruh menu terbuka yang dapat menarik database dari Google Sheets.');
       return;
     }
 
-    if (typeof showToast === 'function') showToast('Mengunduh seluruh database dari Google Sheets...', 'info');
+    if (!senyap && typeof showToast === 'function') showToast('Mengunduh seluruh database dari Google Sheets...', 'info');
 
     try {
 
+      if (senyap && sedangKirim) { tarikTerakhir = 0; return; }
+      const kirimSebelum = nomorKirim;
+
       const res = await window.GoogleSheetsSync.pullFromCloud();
+
+      // Ada isian baru terkirim atau form dibuka selama mengunduh: tunggu giliran berikutnya
+      if (senyap && (nomorKirim !== kirimSebelum || sedangMengisi())) { tarikTerakhir = 0; return; }
+
+      const lama = {};
+      TABEL_TARIK.forEach(t => { lama[t] = (window.appState && appState[t]) || []; });
+      const sidikLama = senyap ? JSON.stringify(lama) : '';
 
       if (res && res.status === 'success' && res.data) {
 
@@ -568,7 +661,15 @@
 
         if (typeof appState !== 'undefined' && includeStudio) {
 
+          // Simpan sekali salinan data browser sebelum pertama kali diganti data database
+          try {
+            if (lama.members.length && !localStorage.getItem('INCA_STUDIO_SEBELUM_SINKRON')) {
+              localStorage.setItem('INCA_STUDIO_SEBELUM_SINKRON', JSON.stringify(lama));
+            }
+          } catch (e) {}
+
           applyExtraTables(res.data);
+          terapkanTarif(res.data.DB_Paket);
 
           // 1. Members (hanya yang valid, abaikan baris rumus kosong)
 
@@ -928,11 +1029,13 @@
 
           }
 
+          gabungkanDataLama(lama);
+
         }
 
         // 4. Users
 
-        if (typeof window.fetchUsersFromCloudDb === 'function') {
+        if (!senyap && typeof window.fetchUsersFromCloudDb === 'function') {
 
           await window.fetchUsersFromCloudDb();
 
@@ -940,17 +1043,25 @@
 
         if (typeof saveState === 'function') saveState();
 
+        if (senyap) {
+          const baru = {};
+          TABEL_TARIK.forEach(t => { baru[t] = appState[t] || []; });
+          if (JSON.stringify(baru) === sidikLama) return;
+        }
+
         if (typeof renderAdminCurrentTab === 'function') renderAdminCurrentTab();
 
         if (typeof updateAdminStats === 'function') updateAdminStats();
 
-        if (typeof showToast === 'function') showToast(`✅ Sinkronisasi Berhasil: ${appState.members.length} Member, ${appState.packagePurchases.length} Pembelian aktif.`, 'success');
+        if (senyap) showToast('Data terbaru sudah dimuat.', 'info');
+        else if (typeof showToast === 'function') showToast(`✅ Sinkronisasi Berhasil: ${appState.members.length} Member, ${appState.packagePurchases.length} Pembelian aktif.`, 'success');
 
       }
 
     } catch (e) {
 
-      if (typeof showToast === 'function') showToast('Gagal sinkronisasi dari Cloud: ' + esc(e.message), 'error');
+      if (senyap) console.warn('Data terbaru belum bisa ditarik:', e);
+      else if (typeof showToast === 'function') showToast('Gagal sinkronisasi dari Cloud: ' + esc(e.message), 'error');
 
     }
 
