@@ -524,7 +524,11 @@
 
   function applyJournal(rows) {
     if (!Array.isArray(rows) || !rows.length || typeof state === 'undefined' || state.entries.length) return;
-    const entries = rows.filter(r => r['ID Jurnal']).map(r => {
+    const berId = rows.filter(r => r['ID Jurnal']);
+    // Baris yang hanya berisi ID/tanggal (tanpa akun dan nominal) dilewati, bukan menggagalkan semua jurnal
+    const terisi = berId.filter(r => String(r['Kode Debit'] || '').trim() || String(r['Kode Kredit'] || '').trim() || Number(r['Nominal (Rp)']));
+    const dilewati = berId.length - terisi.length;
+    const entries = terisi.map(r => {
       const raw = String(r['Tanggal'] || '');
       // Sel tanggal dikirim sebagai waktu UTC; kembalikan ke tanggal WIB
       const date = raw.includes('T') ? new Date(raw).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }) : raw.slice(0, 10);
@@ -540,6 +544,10 @@
       return;
     }
     if (persist({ ...state, entries, demo: false })) render();
+    if (dilewati) {
+      console.warn(`${dilewati} baris jurnal kosong di server dilewati.`);
+      setTimeout(() => showToast(`${dilewati} baris jurnal kosong di database dilewati. ${entries.length} jurnal dimuat.`, 'warning'), 3500);
+    }
   }
 
   window.handlePullAllFromCloud = async function(auto = false, includeStudio = true) {
