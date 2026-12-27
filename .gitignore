@@ -1,0 +1,16 @@
+# Hanya kode website yang boleh diunggah. Data dan dokumen studio bersifat pribadi.
+*.zip
+*.xlsx
+*.docx
+*.pdf
+!template/*.xlsx
+backup/
+database/
+dokumen/
+*.enc.json
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+scratch/
