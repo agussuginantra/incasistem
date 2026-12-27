@@ -222,14 +222,6 @@
 
     },
 
-    pushFinance: function(entryData) {
-
-      return this.pushRecord('saveFinanceEntry', entryData);
-
-    },
-
-
-
     // Sinkronisasi hasil unggah Excel
     syncExcel: async function(action, data, label) {
       if (!this.getUrl() || !this.isAutoSync()) return;
@@ -253,14 +245,10 @@
       }, 'Data Excel studio');
     },
 
-    syncExcelFinanceData: function(entries) {
-      return this.syncExcel('syncExcelFinance', entries || [], 'Transaksi keuangan');
-    },
-
     // Unggah massal semua tabel (khusus Owner). Akun pengguna tidak ikut.
     syncAllToCloud: async function() {
       const s = window.appState || {};
-      const journal = (typeof state !== 'undefined' && Array.isArray(state.entries)) ? state.entries : [];
+      const journal = (typeof state !== 'undefined' && !state.demo && Array.isArray(state.entries)) ? state.entries : [];
       const json = await this.api('syncAll', {
         members: s.members || [],
         packagePurchases: s.packagePurchases || [],
@@ -524,7 +512,7 @@
   }
 
   const TABEL_TARIK = ['members', 'packagePurchases', 'classAttendances', 'schedules', 'packages'];
-  const potongTanggal = v => /^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? String(v).slice(0, 10) : v;
+  const potongTanggal = v => window.tanggalISO(v) || v;
 
   // Pertahankan isian yang hanya ada di browser (alamat, tanggal lahir, tanda "Keuangan OK", kiriman tertunda)
   function gabungkanDataLama(lama) {
@@ -543,6 +531,9 @@
         if (i >= 0) appState[t][i] = x; else appState[t].push(x);
       }));
     }
+    // Pembelian yang sudah ada di jurnal tidak menampilkan tombol "+ Keuangan" lagi
+    const tercatat = new Set(state.demo ? [] : state.entries.map(e => e.id));
+    appState.packagePurchases.forEach(p => { if (tercatat.has('studio-' + p.id)) p.recordedInFinance = true; });
     if (typeof window.ensureSchedulesFromAttendances === 'function') window.ensureSchedulesFromAttendances();
   }
 
@@ -573,6 +564,7 @@
     sedangTarik = true;
     tarikTerakhir = Date.now();
     try { await window.handlePullAllFromCloud(true, true, true); } finally { sedangTarik = false; }
+    await kirimTertundaFinance();
   };
 
   ['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, () => { aktifTerakhir = Date.now(); }, { passive: true, capture: true }));
@@ -605,33 +597,244 @@
     });
   }
 
-  function applyJournal(rows) {
-    if (!Array.isArray(rows) || !rows.length || typeof state === 'undefined' || state.entries.length) return;
-    const berId = rows.filter(r => r['ID Jurnal']);
+  // ==========================================================================
+  // DATABASE FINANCE: jurnal, Buku Besar Dana, dan Petty Cash
+  // Database adalah sumber utama. Isian yang belum terkirim ditandai dan dikirim ulang.
+  // ==========================================================================
+  const KUNCI_FINANCE = 'INCA_FINANCE_TERTUNDA';
+  const uang = v => Number(v) || 0;
+  const tanggalSel = v => {
+    const t = String(v || '');
+    // Sel tanggal dikirim sebagai waktu UTC; kembalikan ke tanggal WIB
+    return t.includes('T') ? new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }) : t.slice(0, 10);
+  };
+  const TABEL_FINANCE = {
+    bukuBesar: {
+      label: 'Buku Besar Dana', aksi: 'saveBukuBesar', sheet: 'DB_Buku_Besar_Dana', halaman: 'Buku besar',
+      baca: () => bukuBesarDana,
+      simpan: d => {
+        localStorage.setItem(BUKU_BESAR_KEY, JSON.stringify(d));
+        localStorage.setItem('inca-buku-besar-dari-database', '1');
+        bukuBesarDana = d;
+      },
+      dariSel: r => ({ id: String(r['ID']), sheet: String(r['Periode']), row: uang(r['Baris']), date: tanggalSel(r['Tanggal']), uraian: String(r['Uraian']),
+        masuk: uang(r['Uang Masuk (Rp)']), keluar: uang(r['Uang Keluar (Rp)']), saldo: r['Saldo (Rp)'] === '' ? null : uang(r['Saldo (Rp)']), isCarryover: r['Saldo Pindahan'] === 'Ya' })
+    },
+    pettyCash: {
+      label: 'Petty Cash', aksi: 'savePettyCash', sheet: 'DB_Petty_Cash', halaman: 'Petty Cash Admin',
+      baca: () => pettyCashData,
+      simpan: d => { localStorage.setItem(PETTY_CASH_KEY, JSON.stringify(d)); pettyCashData = d; },
+      dariSel: r => ({ id: String(r['ID']), sheet: String(r['Periode']), no: uang(r['No']), date: tanggalSel(r['Tanggal']), effectiveDate: tanggalSel(r['Tanggal Efektif']),
+        keterangan: String(r['Keterangan']), masuk: uang(r['Uang Masuk (Rp)']), keluar: uang(r['Uang Keluar (Rp)']), saldo: r['Saldo (Rp)'] === '' ? null : uang(r['Saldo (Rp)']) })
+    }
+  };
+  // Isi database pada tarikan terakhir; dipakai agar kiriman tertunda tidak menimpa perubahan perangkat lain
+  const sidikServer = {};
+  let peringatanJurnal = false, sedangKirimUlang = false;
+
+  // kirim: ID jurnal yang dikirim ulang otomatis; cek: jurnal yang hanya ada di browser dan menunggu keputusan;
+  // ganti / tabel: penggantian seluruh isi yang gagal terkirim, beserta sidik isi database saat itu
+  function bacaFinance() {
+    let p = {};
+    try { p = JSON.parse(localStorage.getItem(KUNCI_FINANCE)) || {}; } catch (e) {}
+    return { kirim: p.kirim || [], cek: p.cek || [], ganti: p.ganti || null, tabel: p.tabel || {} };
+  }
+  const simpanFinance = p => { try { localStorage.setItem(KUNCI_FINANCE, JSON.stringify(p)); } catch (e) {} };
+  const bolehFinance = (...izin) => !!window.currentAuthUser && izin.some(i => window.hasPermission(i));
+  const sidikTeks = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return t.length + '-' + h; };
+  const isiJurnal = e => ({ id: e.id, date: e.date, memo: e.memo, party: e.party, debit: e.debit, debitName: name(e.debit),
+    credit: e.credit, creditName: name(e.credit), amount: e.amount, reversalOf: e.reversalOf || '' });
+
+  // Hasil: 'ok', 'tunda' (jaringan atau sesi; dicoba lagi), 'tolak' (server menolak isinya)
+  async function kirimFinance(aksi, data) {
+    if (!window.GoogleSheetsSync.isAutoSync() || !window.getAuthToken || !window.getAuthToken()) return { hasil: 'tunda' };
+    nomorKirim++; sedangKirim++;
+    try {
+      const json = await window.GoogleSheetsSync.api(aksi, data);
+      if (json.status === 'success') return { hasil: 'ok', json };
+      return { hasil: [400, 403, 409, 426].includes(json.code) ? 'tolak' : 'tunda', pesan: json.message || '' };
+    } catch (e) {
+      console.warn('Data Finance belum terkirim:', e);
+      return { hasil: 'tunda' };
+    } finally { sedangKirim--; }
+  }
+
+  async function kirimJurnal(entries, gantiBukuBesar = false) {
+    if (state.demo || !entries.length) return;
+    const ids = entries.map(e => e.id), set = new Set(ids);
+    let p = bacaFinance();
+    // Tandai dulu, supaya isian tetap aman bila tab ditutup sebelum server menjawab
+    if (gantiBukuBesar) p.ganti = p.ganti || { dasar: sidikServer.jurnal || '' };
+    else p.kirim = [...new Set([...p.kirim, ...ids])];
+    p.cek = p.cek.filter(x => !set.has(x));
+    simpanFinance(p);
+
+    const studio = !gantiBukuBesar && !bolehFinance('finance_transaksi') && entries.every(e => e.id.startsWith('studio-'));
+    let r;
+    if (studio) {
+      for (const e of entries) { r = await kirimFinance('saveStudioIncome', isiJurnal(e)); if (r.hasil !== 'ok') break; }
+    } else r = await kirimFinance('saveFinanceEntries', { entries: entries.map(isiJurnal), gantiBukuBesar });
+
+    p = bacaFinance();
+    if (r.hasil !== 'tunda') { if (gantiBukuBesar) p.ganti = null; else p.kirim = p.kirim.filter(x => !set.has(x)); }
+    if (r.hasil === 'tolak') p.cek = [...new Set([...p.cek, ...ids])];
+    simpanFinance(p);
+    if (r.hasil === 'ok') { if (gantiBukuBesar) window.tarikDataTerbaru(true); }
+    else showToast(r.hasil === 'tolak' ? 'Jurnal ditolak database: ' + esc(r.pesan) : 'Jurnal tersimpan di browser ini dan akan dikirim ulang ke database.', 'warning');
+    render();
+    return r.hasil;
+  }
+
+  async function kirimTabel(kunci) {
+    const t = TABEL_FINANCE[kunci];
+    let p = bacaFinance();
+    p.tabel[kunci] = p.tabel[kunci] || { dasar: sidikServer[kunci] || '' };
+    simpanFinance(p);
+    const r = await kirimFinance(t.aksi, { rows: t.baca() });
+    if (r.hasil !== 'tunda') { p = bacaFinance(); delete p.tabel[kunci]; simpanFinance(p); }
+    if (r.hasil === 'ok') {
+      sidikServer[kunci] = sidikTeks(JSON.stringify(t.baca().map(x => t.dariSel(keSel(kunci, x)))));
+      if (kunci === 'bukuBesar') localStorage.setItem('inca-buku-besar-dari-database', '1');
+      showToast(`✅ ${t.label} tersimpan ke database (${t.baca().length} baris).`, 'success');
+    } else showToast(r.hasil === 'tolak' ? `${t.label} ditolak database: ${esc(r.pesan)}` : `${t.label} tersimpan di browser ini dan akan dikirim ulang ke database.`, 'warning');
+    render();
+    return r.hasil;
+  }
+
+  function terapkanJurnal(rows) {
+    if (!Array.isArray(rows) || typeof state === 'undefined') return false;
+    const berId = rows.filter(r => String(r['ID Jurnal'] || '').trim());
     // Baris yang hanya berisi ID/tanggal (tanpa akun dan nominal) dilewati, bukan menggagalkan semua jurnal
     const terisi = berId.filter(r => String(r['Kode Debit'] || '').trim() || String(r['Kode Kredit'] || '').trim() || Number(r['Nominal (Rp)']));
-    const dilewati = berId.length - terisi.length;
-    const entries = terisi.map(r => {
-      const raw = String(r['Tanggal'] || '');
-      // Sel tanggal dikirim sebagai waktu UTC; kembalikan ke tanggal WIB
-      const date = raw.includes('T') ? new Date(raw).toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }) : raw.slice(0, 10);
-      return {
-        id: String(r['ID Jurnal']), date, memo: String(r['Keterangan Transaksi'] || ''),
-        party: String(r['Pihak Terkait / Rekanan'] || ''), debit: String(r['Kode Debit']),
-        credit: String(r['Kode Kredit']), amount: Number(r['Nominal (Rp)'])
-      };
+    const server = terisi.map(r => {
+      const e = { id: String(r['ID Jurnal']).trim(), date: tanggalSel(r['Tanggal']), memo: String(r['Keterangan Transaksi'] || ''),
+        party: String(r['Pihak Terkait / Rekanan'] || ''), debit: String(r['Kode Debit']), credit: String(r['Kode Kredit']), amount: Number(r['Nominal (Rp)']) };
+      if (r['Pembalik Dari']) e.reversalOf = String(r['Pembalik Dari']);
+      return e;
     });
-    if (!validate({ entries })) {
+    if (!validate({ entries: server })) {
       console.warn('Jurnal dari server tidak dimuat karena ada baris yang tidak valid.');
-      showToast('Jurnal keuangan dari server tidak dimuat karena ada baris yang tidak valid.', 'warning');
-      return;
+      if (!peringatanJurnal) showToast('Jurnal keuangan dari server tidak dimuat karena ada baris yang tidak valid.', 'warning');
+      peringatanJurnal = true;
+      return false;
     }
-    if (persist({ ...state, entries, demo: false })) render();
-    if (dilewati) {
+    const sidik = sidikTeks(JSON.stringify(server));
+    sidikServer.jurnal = sidik;
+    const p = bacaFinance(), lokal = state.demo ? [] : state.entries;
+    if (p.ganti) {
+      if (!p.ganti.dasar || p.ganti.dasar === sidik) return false; // belum terkirim, isi browser dipertahankan
+      p.ganti = null;
+      showToast('Jurnal di database sudah berubah dari perangkat lain. Sinkronkan ulang Buku Besar ke jurnal bila masih diperlukan.', 'warning');
+    }
+    if (!server.length && lokal.length && !state.dariDatabase) return false;
+
+    const adaDiServer = new Set(server.map(e => e.id));
+    if (!state.dariDatabase && lokal.length) {
+      // Pertama kali: simpan salinan, dan jangan buang jurnal yang hanya ada di browser ini
+      try { if (!localStorage.getItem('INCA_FINANCE_SEBELUM_SINKRON')) localStorage.setItem('INCA_FINANCE_SEBELUM_SINKRON', JSON.stringify(state)); } catch (e) {}
+      const kunci = e => [e.date, e.amount, e.memo.trim().toLowerCase()].join('|'), sisa = new Map();
+      const lokalPerId = new Set(lokal.map(e => e.id));
+      server.filter(e => !lokalPerId.has(e.id)).forEach(e => sisa.set(kunci(e), (sisa.get(kunci(e)) || 0) + 1));
+      lokal.filter(e => !adaDiServer.has(e.id) && !p.kirim.includes(e.id)).forEach(e => {
+        const n = sisa.get(kunci(e)) || 0;
+        if (n) sisa.set(kunci(e), n - 1); else p.cek.push(e.id);
+      });
+    }
+    const idLokal = new Set(lokal.map(e => e.id));
+    p.cek = [...new Set(p.cek)].filter(x => idLokal.has(x) && !adaDiServer.has(x));
+    p.kirim = p.kirim.filter(x => idLokal.has(x));
+    simpanFinance(p);
+    const tahan = new Map(lokal.filter(e => p.cek.includes(e.id) || p.kirim.includes(e.id)).map(e => [e.id, e]));
+    const entries = server.map(e => tahan.get(e.id) || e).concat([...tahan.values()].filter(e => !adaDiServer.has(e.id)));
+    const dibalik = new Set(entries.map(e => e.reversalOf).filter(Boolean));
+    entries.forEach((e, i) => { if (dibalik.has(e.id) && !e.reversed) entries[i] = { ...e, reversed: true }; });
+
+    const sebelum = JSON.stringify(state.entries), pertama = !state.dariDatabase;
+    if (!persist({ ...state, entries, demo: false, dariDatabase: true })) return false;
+    const dilewati = berId.length - terisi.length;
+    if (dilewati && pertama) {
       console.warn(`${dilewati} baris jurnal kosong di server dilewati.`);
-      setTimeout(() => showToast(`${dilewati} baris jurnal kosong di database dilewati. ${entries.length} jurnal dimuat.`, 'warning'), 3500);
+      setTimeout(() => showToast(`${dilewati} baris jurnal kosong di database dilewati. ${server.length} jurnal dimuat.`, 'warning'), 3500);
     }
+    return JSON.stringify(state.entries) !== sebelum;
   }
+
+  function terapkanTabel(kunci, rows) {
+    if (!Array.isArray(rows)) return false;
+    const t = TABEL_FINANCE[kunci], data = rows.filter(r => String(r['ID'] || '').trim()).map(t.dariSel);
+    const sidik = data.length ? sidikTeks(JSON.stringify(data)) : 'kosong', p = bacaFinance();
+    const kosongSebelumnya = sidikServer[kunci] === 'kosong';
+    sidikServer[kunci] = sidik;
+    if (p.tabel[kunci]) {
+      if (!p.tabel[kunci].dasar || p.tabel[kunci].dasar === sidik) return false; // belum terkirim, isi browser dipertahankan
+      delete p.tabel[kunci]; simpanFinance(p);
+      showToast(`${t.label} di database sudah berubah dari perangkat lain. Import ulang file Excel bila masih diperlukan.`, 'warning');
+    }
+    if (!data.length) return !kosongSebelumnya && t.baca().length > 0; // jangan mengosongkan browser; tampilkan tombol simpan
+    if (JSON.stringify(data) === JSON.stringify(t.baca().map(x => t.dariSel(keSel(kunci, x))))) return false;
+    try {
+      const cadangan = 'INCA_' + kunci.toUpperCase() + '_SEBELUM_SINKRON';
+      if (t.baca().length && !localStorage.getItem(cadangan)) localStorage.setItem(cadangan, JSON.stringify(t.baca()));
+      t.simpan(data);
+    } catch (e) { return false; }
+    return true;
+  }
+  // Bentuk baris lokal seperti baris database, supaya beda urutan kolom tidak dianggap perubahan
+  function keSel(kunci, x) {
+    const s = { 'ID': x.id, 'Periode': x.sheet || '', 'Tanggal': x.date || '', 'Uang Masuk (Rp)': x.masuk, 'Uang Keluar (Rp)': x.keluar, 'Saldo (Rp)': typeof x.saldo === 'number' ? x.saldo : '' };
+    return kunci === 'bukuBesar' ? { ...s, 'Baris': x.row, 'Uraian': x.uraian || '', 'Saldo Pindahan': x.isCarryover ? 'Ya' : 'Tidak' }
+      : { ...s, 'No': x.no, 'Tanggal Efektif': x.effectiveDate || '', 'Keterangan': x.keterangan || '' };
+  }
+
+  function terapkanFinance(data) {
+    const berubah = [terapkanJurnal(data.DB_Keuangan_Jurnal), terapkanTabel('bukuBesar', data.DB_Buku_Besar_Dana), terapkanTabel('pettyCash', data.DB_Petty_Cash)].some(Boolean);
+    if (berubah) render();
+    return berubah;
+  }
+
+  // Kirim ulang isian yang gagal. Dipanggil setelah menarik data, jadi benturan dengan perangkat lain sudah diperiksa.
+  async function kirimTertundaFinance() {
+    if (sedangKirimUlang) return;
+    sedangKirimUlang = true;
+    try {
+      const p = bacaFinance(), ada = new Map(state.entries.map(e => [e.id, e]));
+      if (p.kirim.length) {
+        const kirim = p.kirim.map(x => ada.get(x)).filter(Boolean);
+        if (kirim.length) await kirimJurnal(kirim);
+      }
+      if (p.tabel.bukuBesar && bolehFinance('finance_buku_besar')) await kirimTabel('bukuBesar');
+      if (p.tabel.pettyCash && bolehFinance('finance_petty_cash')) await kirimTabel('pettyCash');
+      if (p.ganti && bolehFinance('finance_buku_besar', 'finance_transaksi')) {
+        const bb = state.entries.filter(e => e.id.startsWith('inca-bb-'));
+        if (bb.length) await kirimJurnal(bb, true);
+      }
+    } finally { sedangKirimUlang = false; }
+  }
+
+  window.FinanceCloud = {
+    kirimJurnal, kirimTabel,
+    simpanYangHanyaLokal: function() {
+      const p = bacaFinance(), pilih = state.entries.filter(e => p.cek.includes(e.id));
+      if (pilih.length && confirm(`Simpan ${pilih.length} jurnal yang hanya ada di browser ini ke database?\n\nPeriksa dulu daftarnya supaya tidak ada transaksi yang tercatat dua kali.`)) kirimJurnal(pilih);
+    },
+    pemberitahuan: function(halaman) {
+      if (typeof state === 'undefined' || state.demo) return '';
+      const p = bacaFinance(), kotak = (teks, tombol = '') => `<div class="notice">${teks} ${tombol}</div>`;
+      let h = '';
+      Object.keys(TABEL_FINANCE).forEach(k => {
+        const t = TABEL_FINANCE[k];
+        if (halaman !== t.halaman) return;
+        if (p.tabel[k]) h += kotak(`${t.label} terbaru belum terkirim ke database. Akan dicoba lagi otomatis.`);
+        else if (sidikServer[k] === 'kosong' && t.baca().length) h += kotak(`${t.label} (${t.baca().length} baris) baru tersimpan di browser ini.`, `<button onclick="FinanceCloud.kirimTabel('${k}')">Simpan ke database</button>`);
+      });
+      if (halaman === 'Transaksi' || halaman === 'Ringkasan') {
+        const tunggu = p.kirim.length + (p.ganti ? 1 : 0);
+        if (tunggu) h += kotak('Sebagian jurnal belum terkirim ke database. Akan dicoba lagi otomatis.');
+        if (p.cek.length && bolehFinance('finance_transaksi')) h += kotak(`${p.cek.length} jurnal hanya ada di browser ini, belum ada di database.`, '<button onclick="FinanceCloud.simpanYangHanyaLokal()">Simpan ke database</button>');
+      }
+      return h;
+    }
+  };
 
   window.handlePullAllFromCloud = async function(auto = false, includeStudio = true, senyap = false) {
     if (auto !== true && !isAuthorizedSuperAdminWithAllMenus()) {
@@ -657,7 +860,7 @@
 
       if (res && res.status === 'success' && res.data) {
 
-        applyJournal(res.data.DB_Keuangan_Jurnal);
+        const financeBerubah = terapkanFinance(res.data);
 
         if (typeof appState !== 'undefined' && includeStudio) {
 
@@ -1046,7 +1249,10 @@
         if (senyap) {
           const baru = {};
           TABEL_TARIK.forEach(t => { baru[t] = appState[t] || []; });
-          if (JSON.stringify(baru) === sidikLama) return;
+          if (JSON.stringify(baru) === sidikLama) {
+            if (financeBerubah) showToast('Data keuangan terbaru sudah dimuat.', 'info');
+            return;
+          }
         }
 
         if (typeof renderAdminCurrentTab === 'function') renderAdminCurrentTab();

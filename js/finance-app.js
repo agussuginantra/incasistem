@@ -34,8 +34,9 @@ const BUKU_BESAR_KEY = 'inca-buku-besar-dana';
 let bukuBesarDana = [];
 try {
   const _storedBB = JSON.parse(localStorage.getItem(BUKU_BESAR_KEY));
-  const hasDateShiftBug = Array.isArray(_storedBB) && _storedBB.some(r => r.uraian === 'Biaya Admin' && r.date === '2026-10-30');
-  const needsFixV4 = localStorage.getItem('inca-bb-date-fix-v4') !== 'applied';
+  const dariDb = localStorage.getItem('inca-buku-besar-dari-database') === '1';
+  const hasDateShiftBug = !dariDb && Array.isArray(_storedBB) && _storedBB.some(r => r.uraian === 'Biaya Admin' && r.date === '2026-10-30');
+  const needsFixV4 = !dariDb && localStorage.getItem('inca-bb-date-fix-v4') !== 'applied';
   if (Array.isArray(_storedBB) && _storedBB.length > 0 && !hasDateShiftBug && !needsFixV4) {
     bukuBesarDana = _storedBB;
   } else if (typeof window !== 'undefined' && window.INITIAL_BUKU_BESAR_DANA) {
@@ -74,7 +75,7 @@ try {
 } catch(e) {}
 
 // Auto-upgrade and synchronize with real Buku Besar Dana
-const needsBBSync = !state.entries || state.entries.length !== 219 || state.entries.some(e => e.id.startsWith('lpj-20261021-')) || state.syncedWithBB !== '20261106_v4' || state.entries.some(e => e.memo === 'Biaya Admin' && e.date === '2026-10-30');
+const needsBBSync = !state.dariDatabase && (!state.entries || state.entries.length !== 219 || state.entries.some(e => e.id.startsWith('lpj-20261021-')) || state.syncedWithBB !== '20261106_v4' || state.entries.some(e => e.memo === 'Biaya Admin' && e.date === '2026-10-30'));
 if (needsBBSync && typeof window !== 'undefined' && window.VERIFIED_ENTRIES) {
   state = {
     ...state,
@@ -1037,15 +1038,15 @@ if(page==='Modal owner'){
 }
 if(page==='Daftar akun')h=panel('Bagan akun',`<table><tr><th>Kode</th><th>Nama akun</th><th>Kelompok</th></tr>${accounts.map(a=>`<tr><td>${a[0]}</td><td>${a[1]}</td><td>${({asset:'Aset',contra:'Kontra aset',liability:'Liabilitas',equity:'Ekuitas',income:'Pendapatan',expense:'Beban'})[a[2]]}</td></tr>`).join('')}</table>`);
 if(page==='Data & backup')h=`<div class="grid">${panel('Backup pembukuan',`<p>Data berada di browser ini dan tidak tersinkron otomatis ke perangkat lain. Backup JSON menyimpan seluruh jurnal; CSV dapat dibuka di Excel.</p><div class="toolbar" style="margin-top:20px"><button class="primary" onclick="backup()">↓ Unduh backup JSON</button><button onclick="csv()">Ekspor CSV</button></div><button onclick="$('restore').click()">Pulihkan backup JSON</button><p class="listnote">Pemulihan mengganti seluruh data setelah konfirmasi.</p>`)}${panel('Keamanan',`<p>Akses INCA Finance mengikuti akun login Anda. Ganti kata sandi di Admin Studio, menu Master Excel & Backup.</p>`)}</div>${panel('Mulai menggunakan',`<p>${state.entries.length} jurnal tersimpan. Masukkan modal dan saldo awal yang sudah diverifikasi, kemudian catat transaksi harian.</p><div class="toolbar" style="margin-top:15px;"><button onclick="demo()">Coba data contoh</button><button class="danger" onclick="clearData()">Kosongkan data</button></div>`)}`;
-if(page==='Catatan sumber')h=lpjPage();if(state.lpj&&['Ringkasan'].includes(page))h='<div class="notice reviewnotice">Klasifikasi LPJ masih sementara. Sebagian dana kas kecil, kontrak ruko, dan penyusutan masih perlu diverifikasi. Lihat Catatan sumber.</div>'+h;if(page==='Ringkasan'&&!state.lpj&&!state.entries.length){h=window.LPJ_ENC_DATA?panel('Dashboard siap dibuka','<p>Data keuangan sudah disiapkan. Masukkan kode akses satu kali agar angka langsung tampil dan tersimpan di browser ini.</p><button class="primary" style="margin-top:20px" onclick="openLPJ()">Tampilkan dashboard</button>'):panel('Belum ada data keuangan','<p>Data dari server tampil di sini setelah tersinkron. Owner juga dapat memulihkan backup JSON lewat menu Data &amp; backup.</p>')+h}if(page==='Ringkasan'&&state.lpj){h='<div class="lpjcallout"><div><b>'+state.entries.length+' transaksi tercatat</b><p>Data LPJ tersedia di dashboard ini. Saldo Dana LPJ dipisahkan dari kas kecil.</p></div><button onclick="page=&quot;Transaksi&quot;;render()">Lihat transaksi →</button></div><div class="cards" style="margin-top:20px">'+card('Saldo Dana LPJ',balance('1003'),'Kas/bank sumber belum dirinci')+card('Kas kecil menurut buku',balance('1001'),'Termasuk dana yang belum direkonsiliasi')+'</div>'+h} if(state.lpj?.petty&&['Ringkasan','Kas & bank','Catatan sumber'].includes(page))h=pettySummary()+h;if(state.lpj&&state.lpj.pettyVersion!=='20261023'&&page!=='Laporan')h='<div class="notice">Rincian kas kecil terbaru tersedia. <button onclick="openLPJ()">Perbarui dashboard</button></div>'+h;$('content').innerHTML=h;if(page==='Transaksi')$('search').oninput=()=>{$('txTable').innerHTML=transactionTable(es.filter(e=>(e.memo+' '+e.party).toLowerCase().includes($('search').value.toLowerCase())))};if(page==='Buku besar'){initBukuBesarListeners()}if(page==='Petty Cash Admin'){initPettyCashListeners()}}
+if(page==='Catatan sumber')h=lpjPage();if(state.lpj&&['Ringkasan'].includes(page))h='<div class="notice reviewnotice">Klasifikasi LPJ masih sementara. Sebagian dana kas kecil, kontrak ruko, dan penyusutan masih perlu diverifikasi. Lihat Catatan sumber.</div>'+h;if(page==='Ringkasan'&&!state.lpj&&!state.entries.length){h=window.LPJ_ENC_DATA?panel('Dashboard siap dibuka','<p>Data keuangan sudah disiapkan. Masukkan kode akses satu kali agar angka langsung tampil dan tersimpan di browser ini.</p><button class="primary" style="margin-top:20px" onclick="openLPJ()">Tampilkan dashboard</button>'):panel('Belum ada data keuangan','<p>Data dari server tampil di sini setelah tersinkron. Owner juga dapat memulihkan backup JSON lewat menu Data &amp; backup.</p>')+h}if(page==='Ringkasan'&&state.lpj){h='<div class="lpjcallout"><div><b>'+state.entries.length+' transaksi tercatat</b><p>Data LPJ tersedia di dashboard ini. Saldo Dana LPJ dipisahkan dari kas kecil.</p></div><button onclick="page=&quot;Transaksi&quot;;render()">Lihat transaksi →</button></div><div class="cards" style="margin-top:20px">'+card('Saldo Dana LPJ',balance('1003'),'Kas/bank sumber belum dirinci')+card('Kas kecil menurut buku',balance('1001'),'Termasuk dana yang belum direkonsiliasi')+'</div>'+h} if(state.lpj?.petty&&['Ringkasan','Kas & bank','Catatan sumber'].includes(page))h=pettySummary()+h;if(state.lpj&&state.lpj.pettyVersion!=='20261023'&&page!=='Laporan')h='<div class="notice">Rincian kas kecil terbaru tersedia. <button onclick="openLPJ()">Perbarui dashboard</button></div>'+h;$('content').innerHTML=(window.FinanceCloud?window.FinanceCloud.pemberitahuan(page):'')+h;if(page==='Transaksi')$('search').oninput=()=>{$('txTable').innerHTML=transactionTable(es.filter(e=>(e.memo+' '+e.party).toLowerCase().includes($('search').value.toLowerCase())))};if(page==='Buku besar'){initBukuBesarListeners()}if(page==='Petty Cash Admin'){initPettyCashListeners()}}
 function ledger(){const id=$('ledgerAccount').value,month=$('month').value,prev=state.entries.filter(e=>month&&e.date.slice(0,7)<month);let b=balance(id,prev);let rows=`<tr><td colspan="3">Saldo awal (debit − kredit)</td><td class="num">${money(b)}</td></tr>`;selected().filter(e=>e.debit===id||e.credit===id).reverse().forEach(e=>{b+=e.debit===id?e.amount:-e.amount;rows+=`<tr><td>${esc(e.date)}<p>${esc(e.memo)}</p></td><td class="num">${money(e.debit===id?e.amount:0)}</td><td class="num">${money(e.credit===id?e.amount:0)}</td><td class="num">${money(b)}</td></tr>`});$('ledger').innerHTML=`<div class="tablewrap"><table><tr><th>Transaksi</th><th class="num">Debit</th><th class="num">Kredit</th><th class="num">Saldo (D − K)</th></tr>${rows}</table></div>`}
 const maps={income:[['1001','1002','1003'],['4001','4002']],expense:[accounts.filter(a=>a[2]==='expense').map(a=>a[0]),['1001','1002','1003']],capital:[['1001','1002','1003'],['3001','3003','3002']],asset:[['1201','1301','1302'],['1001','1002','1003']],receivable:[['1101'],['4001','4002']],collect:[['1001','1002','1003'],['1101']],payable:[accounts.filter(a=>a[2]==='expense').map(a=>a[0]),['2001']],pay:[['2001'],['1001','1002','1003']],transfer:[['1001','1002','1003'],['1002','1001','1003']],general:[accounts.map(a=>a[0]),accounts.map(a=>a[0])]};
 function setKind(){const m=maps[$('kind').value];['debit','credit'].forEach((id,i)=>$(id).innerHTML=m[i].map(a=>`<option value="${a}">${name(a)}</option>`).join(''))}function openEntry(k='income'){$('form').reset();$('kind').value=k;$('date').value=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Jakarta'});if(!$('date').value)$('date').value=new Date().toISOString().slice(0,10);$('formerror').textContent='';setKind();$('entry').showModal()}$('kind').onchange=setKind;
-$('form').onsubmit=e=>{e.preventDefault();const a=Number($('amount').value);if(!Number.isSafeInteger(a)||a<=0||a>999999999999||$('debit').value===$('credit').value||!$('memo').value.trim()){ $('formerror').textContent='Isi uraian dan nominal rupiah bulat positif. Akun debit dan kredit harus berbeda.';return}const item={id:uid(),date:$('date').value,amount:a,memo:$('memo').value.trim(),party:$('party').value.trim(),debit:$('debit').value,credit:$('credit').value};if(persist({...state,entries:[...state.entries,item]})){$('entry').close();render();toast('Transaksi tersimpan. Laporan diperbarui.');if(window.GoogleSheetsSync){window.GoogleSheetsSync.pushRecord('addFinanceEntry',item);}}};
-function reverse(id){const e=state.entries.find(x=>x.id===id);if(!e||e.reversed||e.reversalOf)return;if(!confirm('Buat jurnal pembalik pada tanggal yang sama? Jurnal asli tetap tersimpan untuk jejak koreksi.'))return;const arr=state.entries.map(x=>x.id===id?{...x,reversed:true}:x);arr.push({...e,id:uid(),debit:e.credit,credit:e.debit,memo:'Pembalik: '+e.memo,reversalOf:id});if(persist({...state,entries:arr})){render();toast('Jurnal pembalik dibuat.')}}
+$('form').onsubmit=e=>{e.preventDefault();const a=Number($('amount').value);if(!Number.isSafeInteger(a)||a<=0||a>999999999999||$('debit').value===$('credit').value||!$('memo').value.trim()){ $('formerror').textContent='Isi uraian dan nominal rupiah bulat positif. Akun debit dan kredit harus berbeda.';return}const item={id:uid(),date:$('date').value,amount:a,memo:$('memo').value.trim(),party:$('party').value.trim(),debit:$('debit').value,credit:$('credit').value};if(persist({...state,entries:[...state.entries,item]})){$('entry').close();render();toast('Transaksi tersimpan. Laporan diperbarui.');if(window.FinanceCloud)window.FinanceCloud.kirimJurnal([item]);}};
+function reverse(id){const e=state.entries.find(x=>x.id===id);if(!e||e.reversed||e.reversalOf)return;if(!confirm('Buat jurnal pembalik pada tanggal yang sama? Jurnal asli tetap tersimpan untuk jejak koreksi.'))return;const arr=state.entries.map(x=>x.id===id?{...x,reversed:true}:x);const balik={id:'rev-'+id,date:e.date,amount:e.amount,party:e.party,debit:e.credit,credit:e.debit,memo:'Pembalik: '+e.memo,reversalOf:id};arr.push(balik);if(persist({...state,entries:arr})){render();toast('Jurnal pembalik dibuat.');if(window.FinanceCloud)window.FinanceCloud.kirimJurnal([balik])}}
 function download(text,type,file){const u=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=u;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}function backup(){download(JSON.stringify({version:1,...state},null,2),'application/json','INCA-backup-'+new Date().toISOString().slice(0,10)+'.json')}function csv(){const safe=v=>'"'+String(v).replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';download('\uFEFF'+[['Tanggal','Uraian','Referensi','Kode debit','Akun debit','Kode kredit','Akun kredit','Nominal'],...selected().map(e=>[e.date,e.memo,e.party,e.debit,name(e.debit),e.credit,name(e.credit),e.amount])].map(r=>r.map(safe).join(',')).join('\r\n'),'text/csv;charset=utf-8','INCA-jurnal.csv')}
 $('restore').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>10000000)throw Error();const s=JSON.parse(await f.text());if(!validate(s))throw Error();if(confirm(`Ganti data sekarang dengan ${s.entries.length} jurnal dari backup? Unduh backup data lama dahulu bila diperlukan.`)&&persist({entries:s.entries,demo:!!s.demo,lpj:s.lpj||null})){render();toast('Backup dipulihkan.')}}catch(err){alert('Backup tidak valid. Data lama tetap tersimpan.')}e.target.value=''};
-function clearData(){if(confirm('Hapus seluruh data dari browser ini? Pastikan backup sudah diunduh.')&&persist({entries:[],demo:false})){render();toast('Data dikosongkan.')}}function demo(){if(state.entries.length&&!confirm('Ganti data saat ini dengan contoh? Backup data terlebih dahulu.'))return;const m=$('month').value||'2026-10';const rows=[['01','Modal contoh Indah','1002','3001',50000000],['01','Modal contoh Amel','1002','3002',50000000],['01','Modal contoh Nanda','1002','3003',50000000],['02','Pembelian reformer contoh','1301','1002',60000000],['03','Sewa bulan ini contoh','5003','1002',4000000],['05','Paket kelas contoh','1002','4001',12000000],['07','Honor coach contoh','5001','1002',3000000],['09','Listrik contoh','5004','1002',850000],['10','Penjualan kredit contoh','1101','4001',1500000],['12','Tagihan perlengkapan contoh','5006','2001',400000]];if(persist({demo:true,entries:rows.map(r=>({id:uid(),date:m+'-'+r[0],memo:r[1],debit:r[2],credit:r[3],amount:r[4],party:'DATA CONTOH'}))})){page='Ringkasan';render();toast('Data contoh dimuat.')}}render();
+function clearData(){if(confirm('Hapus seluruh data dari browser ini? Pastikan backup sudah diunduh.')&&persist({entries:[],demo:false})){render();toast('Data di browser ini dikosongkan. Data di database tidak dihapus.')}}function demo(){if(state.entries.length&&!confirm('Ganti data saat ini dengan contoh? Backup data terlebih dahulu.'))return;const m=$('month').value||'2026-10';const rows=[['01','Modal contoh Indah','1002','3001',50000000],['01','Modal contoh Amel','1002','3002',50000000],['01','Modal contoh Nanda','1002','3003',50000000],['02','Pembelian reformer contoh','1301','1002',60000000],['03','Sewa bulan ini contoh','5003','1002',4000000],['05','Paket kelas contoh','1002','4001',12000000],['07','Honor coach contoh','5001','1002',3000000],['09','Listrik contoh','5004','1002',850000],['10','Penjualan kredit contoh','1101','4001',1500000],['12','Tagihan perlengkapan contoh','5006','2001',400000]];if(persist({demo:true,entries:rows.map(r=>({id:uid(),date:m+'-'+r[0],memo:r[1],debit:r[2],credit:r[3],amount:r[4],party:'DATA CONTOH'}))})){page='Ringkasan';render();toast('Data contoh dimuat.')}}render();
 
 function normalizePackageRevenue(s){
  const originalIds=new Set(s.entries.filter(e=>e.id.startsWith('lpj-20261021-')&&e.memo.toLowerCase().includes('pembelian paket')&&e.debit==='1003'&&['2101','4001'].includes(e.credit)).map(e=>e.id));
@@ -1357,6 +1358,7 @@ async function handleExcelImport(event){
       if(persist({...state,entries:nextEntries})){
         render();
         toast(`Berhasil mengimpor ${imported.length} transaksi dari Excel!`);
+        if (window.FinanceCloud) window.FinanceCloud.kirimJurnal(imported);
       }
     }
   }catch(err){
@@ -1647,6 +1649,7 @@ async function handleBukuBesarExcelImport(event) {
     if (confirm(confirmMsg)) {
       bukuBesarDana = newRecords;
       localStorage.setItem(BUKU_BESAR_KEY, JSON.stringify(bukuBesarDana));
+      if (window.FinanceCloud) window.FinanceCloud.kirimTabel('bukuBesar');
       bukuBesarFilterSheet = 'ALL';
       bukuBesarSearch = '';
 
@@ -1671,9 +1674,14 @@ function syncBukuBesarToJournals(notify = true) {
     return;
   }
 
+  // Jurnal yang diisi manual, diimpor, atau dari studio tetap disimpan; hanya jurnal hasil Buku Besar yang diganti
+  const jurnalManual = state.demo ? [] : (state.entries || []).filter(e => !e.id.startsWith('inca-bb-') && !e.id.startsWith('lpj-') && !String(e.reversalOf || '').startsWith('inca-bb-'));
+  if (jurnalManual.length && !confirm(`Ada ${jurnalManual.length} transaksi di luar Buku Besar (diisi manual, diimpor, atau dari studio). Transaksi itu tetap disimpan.\n\nPastikan tidak ada yang sama dengan isi Buku Besar supaya tidak tercatat dua kali. Lanjutkan?`)) return;
+
   const newEntries = [];
   for (const r of bukuBesarDana) {
     if (r.isCarryover) continue;
+    const idJurnal = 'inca-bb-' + String(r.id).replace(/^bb-/, '');
     const u = (r.uraian || '').toLowerCase();
     const m = Number(r.masuk) || 0;
     const k = Number(r.keluar) || 0;
@@ -1697,7 +1705,7 @@ function syncBukuBesarToJournals(notify = true) {
       }
 
       newEntries.push({
-        id: uid(),
+        id: idJurnal + '-m',
         date: r.date || new Date().toISOString().slice(0, 10),
         memo: r.uraian,
         party: party,
@@ -1745,7 +1753,7 @@ function syncBukuBesarToJournals(notify = true) {
       }
 
       newEntries.push({
-        id: uid(),
+        id: idJurnal + '-k',
         date: r.date || new Date().toISOString().slice(0, 10),
         memo: r.uraian,
         party: party,
@@ -1758,14 +1766,12 @@ function syncBukuBesarToJournals(notify = true) {
 
   if (newEntries.length === 0) return;
 
-  if (persist({ ...state, entries: newEntries, demo: false, lpj: { status: 'synced_from_buku_besar' } })) {
+  if (persist({ ...state, entries: [...newEntries, ...jurnalManual], demo: false, lpj: { status: 'synced_from_buku_besar' } })) {
     render();
     if (notify) {
       toast(`Berhasil menyinkronkan ${newEntries.length} transaksi ke Jurnal & Laporan!`);
     }
-    if (window.GoogleSheetsSync) {
-      window.GoogleSheetsSync.syncExcelFinanceData(newEntries);
-    }
+    if (window.FinanceCloud) window.FinanceCloud.kirimJurnal(newEntries, true);
   }
 }
 function downloadBukuBesarExcel() {
@@ -2116,6 +2122,7 @@ async function handlePettyCashExcelImport(event) {
     if (confirm(confirmMsg)) {
       pettyCashData = newRecords;
       localStorage.setItem(PETTY_CASH_KEY, JSON.stringify(pettyCashData));
+      if (window.FinanceCloud) window.FinanceCloud.kirimTabel('pettyCash');
       pettyCashFilterSheet = 'ALL';
       pettyCashSearch = '';
       render();
@@ -2284,10 +2291,19 @@ window.getFinanceQuickStats = function() {
   };
 };
 
+// '18/10/2026' atau '2026-10-18T00:00:00Z' -> '2026-10-18'; selain itu kosong
+window.tanggalISO = function(v) {
+  const t = String(v || '').trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[0];
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m && +m[2] <= 12 && +m[1] <= 31 ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+};
+
 window.addStudioIncomeToFinance = function(booking) {
   try {
     const today = new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Jakarta'}) || new Date().toISOString().slice(0, 10);
-    const amount = Number(booking.finalPrice || booking.amount || 0);
+    const amount = Math.round(Number(booking.finalPrice || booking.amount || 0));
     if (!amount || amount <= 0) {
       alert('Nominal transaksi reservasi tidak valid atau nol.');
       return false;
@@ -2295,8 +2311,14 @@ window.addStudioIncomeToFinance = function(booking) {
     const memo = `Pendapatan Booking: ${booking.className || 'Kelas Pilates'} [${booking.bookingCode || 'PLT'}] (${booking.paymentOption === 'buy_pack' ? 'Beli Paket' : 'Single Session'})`;
     const party = booking.clientName || 'Member Studio';
     
+    // ID tetap per transaksi studio: pembelian yang sama tidak bisa tercatat dua kali, dari perangkat mana pun
+    const idStudio = 'studio-' + String(booking.bookingCode || uid()).replace(/[^A-Za-z0-9-]/g, '-');
+    if ((state.entries || []).some(e => e.id === idStudio)) {
+      alert(`Transaksi ${booking.bookingCode} sudah tercatat di INCA Finance.`);
+      return true;
+    }
     // Check if duplicate entry already exists for this booking code
-    const alreadyExists = (state && state.entries) ? state.entries.some(e => e.memo && e.memo.includes(booking.bookingCode)) : false;
+    const alreadyExists = (state && state.entries) ? state.entries.some(e => e.memo && e.memo.includes('[' + booking.bookingCode + ']')) : false;
     if (alreadyExists) {
       if (!confirm(`Transaksi untuk kode booking ${booking.bookingCode} sudah pernah dicatat di INCA Finance. Apakah Anda tetap ingin mencatat ulang?`)) {
         return false;
@@ -2304,8 +2326,8 @@ window.addStudioIncomeToFinance = function(booking) {
     }
 
     const entry = {
-      id: uid(),
-      date: booking.date || today,
+      id: idStudio,
+      date: tanggalISO(booking.date) || today,
       amount: amount,
       memo: memo,
       party: party,
@@ -2315,6 +2337,7 @@ window.addStudioIncomeToFinance = function(booking) {
     
     const next = { ...state, entries: [entry, ...(state.entries || [])] };
     if (persist(next)) {
+      if (window.FinanceCloud) window.FinanceCloud.kirimJurnal([entry]);
       render();
       toast(`Pendapatan ${party} (${money(amount)}) berhasil dicatat ke INCA Finance!`);
       if (typeof window.updateMasterTopBannerStats === 'function') {
