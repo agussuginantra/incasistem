@@ -1,5 +1,5 @@
 function uid(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():'id-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}
-const accounts=[['1001','Kas','asset'],['1002','Bank','asset'],['1003','Dana LPJ (kas/bank belum dirinci)','asset'],['1190','Pembayaran ruko — verifikasi kontrak','asset'],['1303','Renovasi & instalasi studio','asset'],['1101','Piutang usaha','asset'],['1201','Sewa dibayar di muka','asset'],['1301','Peralatan Pilates','asset'],['1302','Inventaris studio','asset'],['1399','Akumulasi penyusutan','contra'],['2001','Utang usaha','liability'],['2101','Pendapatan diterima di muka','liability'],['3001','Modal Indah','equity'],['3003','Modal Nanda','equity'],['3002','Modal Camelia','equity'],['3101','Saldo laba awal','equity'],['4001','Pendapatan kelas Pilates','income'],['4002','Pendapatan lain-lain','income'],['5001','Beban coach','expense'],['5002','Beban gaji admin','expense'],['5003','Beban sewa','expense'],['5004','Beban listrik','expense'],['5005','Beban pemasaran','expense'],['5006','Beban perlengkapan','expense'],['5007','Beban penyusutan','expense'],['5008','Beban konsumsi & rapat','expense'],['5009','Beban transportasi & pengiriman','expense'],['5010','Beban administrasi bank','expense'],['5011','Beban internet & WiFi','expense'],['5012','Beban seragam','expense'],['5013','Beban kebersihan & sampah','expense'],['5014','Beban meterai & dokumen','expense'],['5015','Beban pengajian & soft opening','expense'],['5099','Beban lainnya','expense']];
+const accounts=[['1001','Kas','asset'],['1002','Bank','asset'],['1003','Dana LPJ (kas/bank belum dirinci)','asset'],['1190','Pembayaran ruko — verifikasi kontrak','asset'],['1303','Renovasi & instalasi studio','asset'],['1101','Piutang usaha','asset'],['1201','Sewa dibayar di muka','asset'],['1301','Peralatan Pilates','asset'],['1302','Inventaris studio','asset'],['1399','Akumulasi penyusutan','contra'],['2001','Utang usaha','liability'],['2101','Pendapatan diterima di muka','liability'],['2190','Titipan / pengembalian dana','liability'],['3001','Modal Indah','equity'],['3003','Modal Nanda','equity'],['3002','Modal Camelia','equity'],['3101','Saldo laba awal','equity'],['3102','Prive / pembagian owner','equity'],['4001','Pendapatan kelas Pilates','income'],['4002','Pendapatan lain-lain','income'],['5001','Beban coach','expense'],['5002','Beban gaji admin','expense'],['5003','Beban sewa','expense'],['5004','Beban listrik','expense'],['5005','Beban pemasaran','expense'],['5006','Beban perlengkapan','expense'],['5007','Beban penyusutan','expense'],['5008','Beban konsumsi & rapat','expense'],['5009','Beban transportasi & pengiriman','expense'],['5010','Beban administrasi bank','expense'],['5011','Beban internet & WiFi','expense'],['5012','Beban seragam','expense'],['5013','Beban kebersihan & sampah','expense'],['5014','Beban meterai & dokumen','expense'],['5015','Beban pengajian & soft opening','expense'],['5099','Beban lainnya','expense']];
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => {
   if (typeof n === 'string') {
@@ -1551,6 +1551,8 @@ async function handleBukuBesarExcelImport(event) {
       if (!ws) continue;
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false });
       if (!rows || rows.length === 0) continue;
+      const angkaAsli = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true });
+      const nominal = (r, k) => { const v = (angkaAsli[r] || [])[k]; return typeof v === 'number' ? Math.round(v * 100) / 100 : parseAmount((rows[r] || [])[k]); };
 
       let headerIdx = -1;
       let colDate = 0, colMemo = 1, colIn = 2, colOut = 3, colBal = 4;
@@ -1599,13 +1601,13 @@ async function handleBukuBesarExcelImport(event) {
         if (rawMemo.toLowerCase().startsWith('total') || rawMemo.toLowerCase().startsWith('jumlah')) continue;
 
         const date = parseExcelDate(rawDate);
-        const masuk = parseAmount(rawIn) || 0;
-        const keluar = parseAmount(rawOut) || 0;
+        const masuk = nominal(r, colIn) || 0;
+        const keluar = nominal(r, colOut) || 0;
         const isCarry = rawMemo.toLowerCase().startsWith('saldo akhir') || rawMemo.toLowerCase().startsWith('saldo awal');
 
         let saldo = null;
         if (rawBal !== null && rawBal !== undefined && String(rawBal).trim() !== '') {
-          saldo = parseAmount(rawBal);
+          saldo = nominal(r, colBal);
         }
 
         if (isCarry) {
@@ -1668,6 +1670,30 @@ async function handleBukuBesarExcelImport(event) {
   }
 }
 
+// Akun untuk uang keluar yang tidak dikenali aturan umum di bawah. Urutan menentukan: yang pertama cocok dipakai.
+const ATURAN_UANG_KELUAR = [
+  [/titipan|pengembalian dana/, '2190', ''],
+  [/\bprive\b|pembagian income|\bdividen\b/, '3102', 'Owner'],
+  [/\brefund\b|\bretur\b/, '4001', 'Refund member'], // mengurangi pendapatan
+  [/\b(fee|honor|gaji) coach\b/, '5001', 'Coach'],
+  [/\bgaji\b|\bbpjs\b|\bpayroll\b|\bthr\b/, '5002', 'Karyawan'],
+  [/petty ?cash|kas kecil/, '5099', 'Kas kecil'],
+  [/pajak bunga/, '5010', 'Bank'],
+  [/\ba ?c\b|gorden|printilan|inventaris/, '1302', 'Inventaris studio'],
+  [/operasional/, '5006', '']
+];
+
+// Kode akun buku besar Excel, ditulis di awal uraian: "[6110] fee coach ...". Bila ada, kode ini yang dipakai, bukan tebakan dari uraian.
+const AKUN_DARI_KODE = {
+  '4100': '4001', '4200': '4002', '4900': '4002', '4190': '4001', '1120': '1001', '1510': '1302', '2190': '2190', '3200': '3102',
+  '6100': '5002', '6110': '5001', '6210': '5004', '6300': '5005', '6400': '5006', '6410': '5008', '6500': '5010', '6900': '5099'
+};
+function akunDariKode(uraian) {
+  const kode = (String(uraian).match(/^\[(\d{4})\]/) || [])[1];
+  if (kode === '6210' && /internet|indihome|wifi/i.test(uraian)) return '5011';
+  return AKUN_DARI_KODE[kode] || '';
+}
+
 function syncBukuBesarToJournals(notify = true) {
   if (!bukuBesarDana || bukuBesarDana.length === 0) {
     alert('Data Buku Besar Dana belum tersedia.');
@@ -1677,6 +1703,14 @@ function syncBukuBesarToJournals(notify = true) {
   // Jurnal yang diisi manual, diimpor, atau dari studio tetap disimpan; hanya jurnal hasil Buku Besar yang diganti
   const jurnalManual = state.demo ? [] : (state.entries || []).filter(e => !e.id.startsWith('inca-bb-') && !e.id.startsWith('lpj-') && !String(e.reversalOf || '').startsWith('inca-bb-'));
   if (jurnalManual.length && !confirm(`Ada ${jurnalManual.length} transaksi di luar Buku Besar (diisi manual, diimpor, atau dari studio). Transaksi itu tetap disimpan.\n\nPastikan tidak ada yang sama dengan isi Buku Besar supaya tidak tercatat dua kali. Lanjutkan?`)) return;
+
+  // Transaksi yang sudah ada di jurnal tetap memakai akunnya, termasuk yang pernah dikoreksi manual
+  const kunciLama = (arah, tanggal, uraian, nominal) => [arah, tanggal, String(uraian).trim(), nominal].join('|');
+  const akunLama = new Map();
+  if (!state.demo) (state.entries || []).filter(e => e.id.startsWith('inca-bb-')).forEach(e => {
+    const k = kunciLama(e.debit === '1002' ? 'm' : 'k', e.date, e.memo, e.amount);
+    akunLama.set(k, [...(akunLama.get(k) || []), e]);
+  });
 
   const newEntries = [];
   for (const r of bukuBesarDana) {
@@ -1696,7 +1730,11 @@ function syncBukuBesarToJournals(notify = true) {
         else if (u.includes('amel') || u.includes('camelia')) { credit = '3002'; party = 'Camelia'; }
         else if (u.includes('nanda')) { credit = '3003'; party = 'Nanda'; }
         else { credit = '3001'; }
-      } else if (['aqua', 'sarung tangan', 'kaos kaki', 'merchandise'].some(x => u.includes(x))) {
+      } else if (/bunga bank/.test(u)) {
+        credit = '4002';
+        party = 'Bank';
+      } else if (['aqua', 'sarung tangan', 'kaos kaki', 'merchandise', 'add-on', 'selisih'].some(x => u.includes(x))
+        && !/^(pembayaran )?(\d+x )?(paket|kombinasi)\b/.test(u)) { // paket yang digabung add-on tetap pendapatan kelas
         credit = '4002'; // Pendapatan lain-lain
         party = 'Penjualan Merchandise';
       } else {
@@ -1719,8 +1757,11 @@ function syncBukuBesarToJournals(notify = true) {
       let credit = '1002'; // Bank
       let debit = '5099'; // Default: Beban lainnya
       let party = '';
+      const aturan = ATURAN_UANG_KELUAR.find(a => a[0].test(u));
 
-      if (u.includes('ruko')) {
+      if (aturan) {
+        [, debit, party] = aturan;
+      } else if (u.includes('ruko')) {
         debit = '1190'; // Pembayaran ruko
         party = 'Sewa Ruko';
       } else if (['alat', 'reformer', 'cadillac', 'barbel', 'matras', 'yoga'].some(x => u.includes(x))) {
@@ -1763,6 +1804,13 @@ function syncBukuBesarToJournals(notify = true) {
       });
     }
   }
+
+  newEntries.forEach(e => {
+    const akun = akunDariKode(e.memo);
+    if (akun) Object.assign(e, e.debit === '1002' ? { credit: akun } : { debit: akun }, { party: String(e.memo).split(' | ')[1] || '' });
+    const lama = (akunLama.get(kunciLama(e.debit === '1002' ? 'm' : 'k', e.date, e.memo, e.amount)) || []).shift();
+    if (lama) Object.assign(e, { debit: lama.debit, credit: lama.credit, party: lama.party });
+  });
 
   if (newEntries.length === 0) return;
 
