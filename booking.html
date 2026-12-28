@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f6f7f4">
+<title>Booking kelas INCA Pilates</title>
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="css/booking.css?v=20261228_v5">
+<style>html, body { margin: 0; height: 100%; background: #f6f7f4; }</style>
+</head>
+<body>
+<div id="booking"></div>
+<script src="js/booking.js?v=20261228_v5"></script>
+<script>
+  pasangBooking(document.getElementById('booking'), {
+    waAdmin: '',
+    kirim: async (action, data, token) => {
+      const r = await fetch('https://script.google.com/macros/s/AKfycbxDTJURVmOluphpJjTxZYGPymW5TBHLNFtnJAQByBaVTdEWUUG1HOPwQeCDu_MiiQ0W/exec', { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data, token }) });
+      return r.json();
+    }
+  });
+</script>
+</body>
+</html>
