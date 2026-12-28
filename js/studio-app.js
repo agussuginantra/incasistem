@@ -1830,6 +1830,7 @@ function switchAdminTab(tab) {
     coaches: 'studio_coaches',
 
     checkin: 'studio_checkin',
+    booking: 'studio_checkin',
 
     leads: 'studio_leads',
 
@@ -1895,7 +1896,7 @@ function switchAdminTab(tab) {
 
   // Hide all tab containers
 
-  const tabs = ['dashboard', 'members', 'purchases', 'packages', 'classes', 'coaches', 'checkin', 'leads', 'backup', 'users'];
+  const tabs = ['dashboard', 'members', 'purchases', 'packages', 'classes', 'coaches', 'checkin', 'leads', 'backup', 'users', 'booking'];
 
   tabs.forEach(t => {
 
@@ -1946,6 +1947,7 @@ function renderAdminCurrentTab() {
   else if (tab === 'checkin') renderCheckInView();
 
   else if (tab === 'leads') renderLeadsTable();
+  else if (tab === 'booking') window.bukaBookingAdmin();
 
   else if (tab === 'users') {
 

@@ -458,6 +458,7 @@ function applyUserMenuPermissions() {
     'classes': 'studio_classes',
     'coaches': 'studio_coaches',
     'checkin': 'studio_checkin',
+    'booking': 'studio_checkin',
     'leads': 'studio_leads',
     'backup': 'studio_backup',
     'users': 'system_users'
