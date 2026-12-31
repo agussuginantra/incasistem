@@ -4134,6 +4134,7 @@ function renderCalendarGrid() {
   const summaryBadge = document.getElementById('calendarMonthSummaryBadge');
 
   if (!grid) return;
+  const jadwalKalender = jadwalTampil();
 
 
 
@@ -4227,7 +4228,7 @@ function renderCalendarGrid() {
 
     
 
-    const daySchedules = appState.schedules.filter(s => {
+    const daySchedules = jadwalKalender.filter(s => {
 
       return parseDateToISO(s.date) === prevISODate && matchesScheduleFilter(s);
 
@@ -4261,7 +4262,7 @@ function renderCalendarGrid() {
 
     
 
-    const daySchedules = appState.schedules.filter(s => {
+    const daySchedules = jadwalKalender.filter(s => {
 
       return parseDateToISO(s.date) === isoDate && matchesScheduleFilter(s);
 
@@ -4275,7 +4276,7 @@ function renderCalendarGrid() {
 
     daySchedules.forEach(s => {
 
-      const enrolled = (appState.classAttendances || []).filter(a => {
+      const enrolled = presensiTampil(s).filter(a => {
 
         const isCancelled = a.checkInStatus === 'cancelled' || a.status === 'cancelled' || a.attendanceStatus === 'Dibatalkan';
 
@@ -4335,7 +4336,7 @@ function renderCalendarGrid() {
 
 
 
-    const daySchedules = appState.schedules.filter(s => {
+    const daySchedules = jadwalKalender.filter(s => {
 
       return parseDateToISO(s.date) === nextISODate && matchesScheduleFilter(s);
 
@@ -4409,7 +4410,10 @@ function renderCalendarCellHTML({ dayNumber, isoDate, isCurrentMonth, isToday, s
 
   const maxDisplay = 3;
 
-  const displayList = sorted.slice(0, maxDisplay);
+  // Kalau tidak muat, dahulukan sesi yang berisi booking online, lalu yang sudah ada pesertanya
+  const bobot = s => { const p = presensiTampil(s).filter(a => a.scheduleId === s.id && a.checkInStatus !== 'cancelled'); return p.some(a => a.online) ? 2 : p.length ? 1 : 0; };
+  const terpilih = new Set(sorted.length > maxDisplay ? sorted.map(s => [bobot(s), s]).sort((a, b) => b[0] - a[0]).slice(0, maxDisplay).map(x => x[1]) : sorted);
+  const displayList = sorted.filter(s => terpilih.has(s));
 
   const extraCount = sorted.length - maxDisplay;
 
@@ -4419,7 +4423,7 @@ function renderCalendarCellHTML({ dayNumber, isoDate, isCurrentMonth, isToday, s
 
     // Cari seluruh peserta terdaftar di sesi ini (apapun statusnya: booked, registered, checked_in, hadir, no_show)
 
-    const enrolledAtts = (appState.classAttendances || []).filter(a => {
+    const enrolledAtts = presensiTampil(s).filter(a => {
 
       const isCancelled = a.checkInStatus === 'cancelled' || a.status === 'cancelled' || a.attendanceStatus === 'Dibatalkan';
 
@@ -4481,7 +4485,7 @@ function renderCalendarCellHTML({ dayNumber, isoDate, isCurrentMonth, isToday, s
 
     const tooltipParticipants = enrolledAtts.length > 0
 
-      ? `\n\nDaftar Peserta Terdaftar (${enrolled}/${s.capacity}):\n` + enrolledAtts.map((a, i) => `${i + 1}. ${a.memberName} (${a.checkInStatus === 'checked_in' ? 'Hadir' : 'Booked'})`).join('\n')
+      ? `\n\nDaftar Peserta Terdaftar (${enrolled}/${s.capacity}):\n` + enrolledAtts.map((a, i) => `${i + 1}. ${a.memberName} (${a.online ? 'Online' : a.checkInStatus === 'checked_in' ? 'Hadir' : 'Booked'})`).join('\n')
 
       : '\nBelum ada peserta terdaftar.';
 
@@ -4493,7 +4497,7 @@ function renderCalendarCellHTML({ dayNumber, isoDate, isCurrentMonth, isToday, s
 
       ? `<div class="pt-0.5 mt-0.5 text-[8.5px] text-gray-600 truncate border-t border-gray-100 font-normal leading-tight" title="${esc(enrolledAtts.map(a => a.memberName).join(', '))}">
 
-          👥 ${esc(enrolledAtts.map(a => (a.memberName || '').split(' ')[0]).join(', '))}
+          👥 ${esc(enrolledAtts.map(a => (a.memberName || '').split(' ')[0] + tandaOnline(a)).join(', '))}
 
          </div>`
 
@@ -4601,7 +4605,7 @@ function openAddScheduleModalForDate(isoDate) {
 
 function openScheduleDetailModal(scheduleId) {
 
-  const sch = appState.schedules.find(s => s.id === scheduleId);
+  const sch = jadwalTampil().find(s => s.id === scheduleId);
 
   if (!sch) return;
 
@@ -4669,7 +4673,7 @@ function openScheduleDetailModal(scheduleId) {
 
   // Participants (mendukung booked maupun checked_in / hadir)
 
-  const attendances = (appState.classAttendances || []).filter(a => {
+  const attendances = presensiTampil(sch).filter(a => {
 
     const isCancelled = a.checkInStatus === 'cancelled' || a.status === 'cancelled' || a.attendanceStatus === 'Dibatalkan';
 
@@ -4791,9 +4795,9 @@ function openScheduleDetailModal(scheduleId) {
 
               ` : `
 
-                <span class="inline-flex items-center gap-1 bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded text-[10px]">
+                <span class="inline-flex items-center gap-1 ${a.online ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'} font-semibold px-2 py-0.5 rounded text-[10px]">
 
-                  <i data-lucide="clock" class="w-3 h-3"></i> Terdaftar / Booked
+                  <i data-lucide="${a.online ? 'smartphone' : 'clock'}" class="w-3 h-3"></i> ${a.online ? 'Booking online' : 'Terdaftar / Booked'}
 
                 </span>
 
@@ -4803,7 +4807,7 @@ function openScheduleDetailModal(scheduleId) {
 
             <td class="py-2.5 px-3 text-right">
 
-              ${isChecked ? `
+              ${a.online ? '<span class="text-[10px] text-gray-500">Belum dicatat di ABSENSI KELAS</span>' : isChecked ? `
 
                 <button onclick="undoCheckInMemberFromModal('${a.id}', '${sch.id}')" class="px-2 py-1 text-gray-500 hover:text-red-600 rounded text-[10px] font-semibold transition">
 
@@ -4859,6 +4863,10 @@ function openScheduleDetailModal(scheduleId) {
 
 
 
+  // Kelas yang baru ada di jadwal booking belum punya sesi untuk pendaftaran dan presensi manual
+  if (btnEnroll) btnEnroll.style.display = sch.online ? 'none' : '';
+  const btnPresensi = document.getElementById('sdmBtnGoToPresensi');
+  if (btnPresensi) btnPresensi.style.display = sch.online ? 'none' : '';
   document.getElementById('scheduleDetailModal').classList.remove('hidden');
 
   if (window.lucide) lucide.createIcons();
@@ -5059,7 +5067,8 @@ function renderSchedulesTable() {
   }
 
   // Resilient Date Filtering (Mendukung YYYY-MM-DD serta membalik MM/DD jika browser user berformat US)
-  const filtered = (appState.schedules || []).filter(s => {
+  const semua = jadwalTampil();
+  const filtered = semua.filter(s => {
     if (!dateFilter) return true;
     const sISO = parseDateToISO(s.date);
     if (sISO === dateFilter || s.date === dateFilter) return true;
@@ -5088,7 +5097,7 @@ function renderSchedulesTable() {
       }
       labelEl.innerHTML = `<span class="bg-sage-100 text-sage-800 px-2 py-0.5 rounded text-[11px]">Filter aktif: <b>${displayD}</b> (${filtered.length} sesi)</span>`;
     } else {
-      labelEl.innerHTML = `<span class="text-gray-400 text-[11px]">(Menampilkan seluruh ${appState.schedules.length} sesi kelas)</span>`;
+      labelEl.innerHTML = `<span class="text-gray-400 text-[11px]">(Menampilkan seluruh ${semua.length} sesi kelas)</span>`;
     }
   }
 
@@ -5110,7 +5119,7 @@ function renderSchedulesTable() {
     const sTime = (s.startTime || '').slice(0, 5);
     const sCls = (s.className || '').toLowerCase();
 
-    const matchedAtts = (appState.classAttendances || []).filter(a => {
+    const matchedAtts = presensiTampil(s).filter(a => {
       const isCancelled = a.checkInStatus === 'cancelled' || a.status === 'cancelled' || a.attendanceStatus === 'Dibatalkan';
       if (isCancelled) return false;
       if (a.scheduleId && a.scheduleId === s.id) return true;
@@ -5127,8 +5136,8 @@ function renderSchedulesTable() {
       : `<span class="bg-emerald-100 text-emerald-800 font-semibold px-2 py-0.5 rounded text-[10.5px]">${currentBooked} / ${s.capacity} Terisi</span>`;
 
     // Preview nama peserta
-    const memberFirstNames = matchedAtts.map(a => esc((a.memberName || 'Member').trim().split(' ')[0])).join(', ');
-    const fullNamesList = matchedAtts.map((a, i) => `${i+1}. ${a.memberName} (${a.checkInStatus === 'checked_in' ? 'Hadir' : 'Booked'})`).join('\n');
+    const memberFirstNames = matchedAtts.map(a => esc((a.memberName || 'Member').trim().split(' ')[0] + tandaOnline(a))).join(', ');
+    const fullNamesList = matchedAtts.map((a, i) => `${i+1}. ${a.memberName} (${a.online ? 'Online' : a.checkInStatus === 'checked_in' ? 'Hadir' : 'Booked'})`).join('\n');
     const memberPreview = memberFirstNames
       ? `<div class="text-[10.5px] text-gray-600 mt-1 font-medium truncate max-w-[220px]" title="${esc(fullNamesList)}">👥 ${memberFirstNames}</div>`
       : `<div class="text-[10px] text-gray-400 mt-1 italic">Belum ada peserta terdaftar</div>`;
@@ -5155,12 +5164,12 @@ function renderSchedulesTable() {
           <button onclick="openScheduleDetailModal('${s.id}')" class="px-2.5 py-1 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 font-semibold transition inline-flex items-center gap-1 text-[11px]">
             <i data-lucide="eye" class="w-3 h-3"></i> Detail
           </button>
-          <button onclick="goToPresensiForSchedule('${s.id}')" class="px-2.5 py-1 rounded bg-sage-700 text-white font-semibold hover:bg-sage-800 transition inline-flex items-center gap-1 text-[11px]">
+          ${s.online ? '' : `<button onclick="goToPresensiForSchedule('${s.id}')" class="px-2.5 py-1 rounded bg-sage-700 text-white font-semibold hover:bg-sage-800 transition inline-flex items-center gap-1 text-[11px]">
             <i data-lucide="check-square" class="w-3 h-3"></i> Presensi (${currentBooked})
           </button>
           <button onclick="deleteSchedule('${s.id}')" class="p-1 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded" title="Hapus Jadwal">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-          </button>
+          </button>`}
         </td>
       </tr>
     `;

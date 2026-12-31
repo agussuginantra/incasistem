@@ -26,7 +26,7 @@
   // Aturan peserta sama dengan kartu di kalender laptop
   function pesertaSesi(s, tgl) {
     const jam = (s.startTime || '').slice(0, 5), kelas = (s.className || '').toLowerCase();
-    return (appState.classAttendances || []).filter(a => {
+    return presensiTampil(s).filter(a => {
       if (a.checkInStatus === 'cancelled' || a.status === 'cancelled' || a.attendanceStatus === 'Dibatalkan') return false;
       if (a.scheduleId && a.scheduleId === s.id) return true;
       const k = (a.className || '').toLowerCase();
@@ -44,7 +44,7 @@
     const th = appState.calendarYear, bl = appState.calendarMonth, jumlah = new Date(th, bl + 1, 0).getDate(), geser = (new Date(th, bl, 1).getDay() + 6) % 7;
     el('calendarMonthYearText').textContent = `${BULAN[bl]} ${th}`;
     const perHari = {};
-    appState.schedules.forEach(s => { const t = parseDateToISO(s.date); if (t && t.startsWith(iso(th, bl, 1).slice(0, 8)) && lolosFilter(s)) (perHari[t] = perHari[t] || []).push(s); });
+    jadwalTampil().forEach(s => { const t = parseDateToISO(s.date); if (t && t.startsWith(iso(th, bl, 1).slice(0, 8)) && lolosFilter(s)) (perHari[t] = perHari[t] || []).push(s); });
     if (!hariPilih.startsWith(iso(th, bl, 1).slice(0, 8))) hariPilih = kini.startsWith(iso(th, bl, 1).slice(0, 8)) ? kini : Object.keys(perHari).sort()[0] || iso(th, bl, 1);
 
     let sel = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map(h => `<span>${h}</span>`).join('');
@@ -57,7 +57,7 @@
     const daftar = kelas.map((s, i) => {
       const p = pesertaSesi(s, hariPilih), penuh = p.length >= s.capacity;
       return `<button type="button" class="kh-kelas" data-kelas="${i}"><time>${esc(s.startTime)}</time><b><i style="background:${warna(s)}"></i>${esc(s.className)}</b><em class="${penuh ? 'penuh' : p.length ? 'isi' : ''}">${p.length}/${esc(s.capacity)}${penuh ? ' penuh' : ''}</em>
-        <small>${esc(s.coachName || 'Coach belum diisi')}${p.length ? '<br>' + esc(p.map(a => (a.memberName || '').split(' ')[0]).join(', ')) : ''}</small></button>`;
+        <small>${esc(s.coachName || 'Coach belum diisi')}${p.length ? '<br>' + esc(p.map(a => (a.memberName || '').split(' ')[0] + tandaOnline(a)).join(', ')) : ''}</small></button>`;
     }).join('');
     kotak.innerHTML = `<div class="kh-kisi">${sel}</div><div class="kh-judul"><h4>${HARI[d.getDay()]}, ${d.getDate()} ${BULAN[d.getMonth()]}</h4><button type="button" data-tambah>+ Tambah sesi</button></div>${daftar || '<p class="kh-kosong">Tidak ada kelas di hari ini.</p>'}`;
     kotak.querySelectorAll('[data-hari]').forEach(b => { b.onclick = () => { hariPilih = b.dataset.hari; kalenderHp(); kotak.querySelector(`[data-hari="${hariPilih}"]`).focus({ preventScroll: true }); }; });
