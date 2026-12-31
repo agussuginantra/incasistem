@@ -228,10 +228,12 @@
       showToast(`Menyinkronkan ${label} ke Google Sheets...`, 'info');
       try {
         const json = await this.api(action, data);
+        tandaiTertunda('unggahan-excel', json.status !== 'success');
         if (json.status === 'success') showToast(`✅ ${label} tersimpan ke Google Sheets!`, 'success');
         else showToast(`${label} belum tersimpan ke Google Sheets: ` + esc(json.message || ''), 'warning');
         return json;
       } catch (err) {
+        tandaiTertunda('unggahan-excel', true);
         console.warn('Gagal sync Excel ke Google Sheets (tetap aman di browser):', err);
       }
     },
@@ -810,6 +812,22 @@
       }
     } finally { sedangKirimUlang = false; }
   }
+
+  // Dipakai tombol Keluar: tunggu kiriman yang sedang berjalan, lalu sebutkan data yang belum sampai ke database
+  window.dataBelumTerkirim = async function() {
+    for (let i = 0; i < 40 && sedangKirim; i++) await new Promise(r => setTimeout(r, 250));
+    const p = bacaFinance(), daftar = [], studio = bacaTertunda().length;
+    if (sedangKirim) daftar.push('kiriman yang masih berjalan');
+    if (!window.GoogleSheetsSync.isAutoSync()) daftar.push('isian selama sinkron otomatis dimatikan');
+    if (studio) daftar.push(`${studio} isian Admin Studio`);
+    if (typeof state !== 'undefined' && !state.demo) {
+      const jurnal = new Set([...p.kirim, ...p.cek]).size;
+      if (jurnal) daftar.push(`${jurnal} jurnal keuangan`);
+      if (p.ganti) daftar.push('penggantian jurnal Buku Besar');
+    }
+    Object.keys(TABEL_FINANCE).forEach(k => { if (p.tabel[k] || (sidikServer[k] === 'kosong' && TABEL_FINANCE[k].baca().length)) daftar.push(TABEL_FINANCE[k].label); });
+    return daftar;
+  };
 
   window.FinanceCloud = {
     kirimJurnal, kirimTabel,

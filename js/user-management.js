@@ -399,26 +399,59 @@ function completeLogin(user, token, remember) {
   fetchUsersFromCloudDb();
 }
 
-function logoutSystem() {
-  if (getAuthToken()) window.GoogleSheetsSync.api('logout').catch(() => {});
-  window.currentAuthUser = null;
-  clearAuthSession();
-
-  const gateEl = document.getElementById('loginGateScreen');
-  if (gateEl) {
-    gateEl.classList.remove('hidden');
-    const uInput = document.getElementById('gateUsername');
-    const pInput = document.getElementById('gatePassword');
-    const alertEl = document.getElementById('gateAlert');
-    if (uInput) uInput.value = '';
-    if (pInput) pInput.value = '';
-    if (alertEl) alertEl.classList.add('hidden');
-    if (uInput) uInput.focus();
-    if (window.lucide) lucide.createIcons();
-  }
-
-  showToast('Anda telah keluar dari sesi sistem.', 'info');
+// Pengaturan yang tidak memuat data member atau transaksi; asumsi BEP hanya tersimpan di perangkat ini
+const SIMPANAN_TETAP = ['INCA_GOOGLE_SHEETS_URL', 'INCA_GOOGLE_SHEETS_AUTO_SYNC', 'inca-asumsi-bep'];
+function hapusSalinanData() {
+  try { Object.keys(localStorage).filter(k => /^inca[-_]/i.test(k) && !SIMPANAN_TETAP.includes(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
 }
+
+// Data yang memang tidak punya kolom di database: alamat dan tanggal lahir, serta isi salinan lama yang tidak ada di data sekarang
+function dataHanyaDiPerangkat() {
+  const s = getSystemAppState(), daftar = [];
+  const profil = (s.members || []).filter(m => m.address || m.birthDate).length;
+  if (profil) daftar.push(`alamat atau tanggal lahir ${profil} member`);
+  try {
+    const lama = JSON.parse(localStorage.getItem('INCA_STUDIO_SEBELUM_SINKRON')) || {};
+    const n = ['members', 'packagePurchases', 'classAttendances'].reduce((j, t) => {
+      const ada = new Set((s[t] || []).map(x => String(x.id)));
+      return j + (lama[t] || []).filter(x => !ada.has(String(x.id))).length;
+    }, 0);
+    if (n) daftar.push(`${n} baris data lama yang tidak ada di database`);
+  } catch (e) {}
+  return daftar;
+}
+
+let sedangKeluar = false;
+async function logoutSystem() {
+  if (sedangKeluar) return;
+  sedangKeluar = true;
+  try {
+    showToast('Memeriksa data yang belum terkirim...', 'info');
+    const tertunda = window.dataBelumTerkirim ? await window.dataBelumTerkirim() : [];
+    let hapus = !tertunda.length;
+    if (tertunda.length) {
+      if (!confirm(`Belum terkirim ke database: ${tertunda.join(', ')}.\n\nOK: keluar. Salinan data tetap disimpan di perangkat ini supaya tidak hilang.\nBatal: tetap masuk.`)) return;
+    } else {
+      const lokal = dataHanyaDiPerangkat();
+      if (lokal.length) hapus = confirm(`Hanya tersimpan di perangkat ini, tidak ada di database: ${lokal.join(', ')}.\n\nOK: keluar dan hapus permanen dari perangkat ini.\nBatal: keluar, salinan data tetap disimpan di perangkat ini.`);
+    }
+    if (getAuthToken()) await Promise.race([window.GoogleSheetsSync.api('logout').catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+    window.currentAuthUser = null;
+    clearAuthSession();
+    if (hapus) {
+      hapusSalinanData();
+      window.addEventListener('pagehide', hapusSalinanData); // bila ada proses yang sempat menyimpan lagi
+    }
+    try { sessionStorage.setItem('INCA_BARU_KELUAR', hapus ? 'hapus' : 'simpan'); } catch (e) {}
+    window.location.reload(); // mengosongkan data yang masih ada di halaman
+  } finally { sedangKeluar = false; }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  let cara = '';
+  try { cara = sessionStorage.getItem('INCA_BARU_KELUAR'); sessionStorage.removeItem('INCA_BARU_KELUAR'); } catch (e) {}
+  if (cara) setTimeout(() => showToast(cara === 'hapus' ? 'Anda telah keluar. Salinan data di perangkat ini sudah dihapus.' : 'Anda telah keluar. Salinan data masih tersimpan di perangkat ini.', cara === 'hapus' ? 'info' : 'warning'), 300);
+});
 
 function applyUserMenuPermissions() {
   const user = window.currentAuthUser;
